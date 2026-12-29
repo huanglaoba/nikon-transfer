@@ -1,0 +1,52 @@
+name: NikonTransfer
+
+options:
+  bundleIdPrefix: com.nikonprobe
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+
+targets:
+  NikonTransfer:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: 尼康传图
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: 需要访问本地网络，用来连接尼康 Z30 的 Wi-Fi 热点并传输照片。
+        NSPhotoLibraryAddUsageDescription: 需要把下载好的照片和视频保存到系统相册。
+        NSCameraUsageDescription: 需要通过 USB 连接尼康 Z30，浏览并导入相机里的照片。
+        NSImageCaptureCoreContentsUsageDescription: 需要访问通过 USB 连接的外接相机中的照片和视频。
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nikonprobe.transfer
+        PRODUCT_NAME: NikonTransfer
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+
+schemes:
+  NikonTransfer:
+    build:
+      targets:
+        NikonTransfer: all
+    run:
+      config: Debug
+    archive:
+      config: Release
