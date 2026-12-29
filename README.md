@@ -2,7 +2,7 @@
 
 把尼康 Z30 机内的照片、RAW、视频，经 **Wi-Fi（PTP/IP）** 或 **USB（ImageCaptureCore）** 传到 iPhone 的 App：连上相机 → 看缩略图列表 → 勾选 → 下载 → 存相册。
 
-当前版本 **v0.1**：Wi-Fi 浏览 + 多选 + 下载 + 存相册（USB 在下一版）。
+当前版本 **v0.2**：Wi-Fi 浏览 + 多选 + 下载 + 存相册（已真机验证协议）；USB（ImageCaptureCore）浏览/下载/存相册（待真机验证）。需要 iOS 18+。
 
 ## 目录
 
@@ -13,7 +13,7 @@ ios/
   Sources/
     App/                  SwiftUI 入口
     PTP/                  协议层：TCPSocket / PTPIPClient / 数据集解析
-    Camera/               WiFiCamera 门面 + CameraViewModel（串行队列调度）
+    Camera/               WiFiCamera（PTP/IP 门面）+ USBCameraController（ImageCaptureCore）+ CameraViewModel
     Views/                连接页 / 文件列表页
 .github/workflows/ios.yml 云端 macOS 构建出未签名 IPA
 ```
@@ -57,9 +57,16 @@ ios/
 4. 列表里点条目勾选（文件夹行不可选）→ 底部点「下载所选（n）」。
 5. 下载完成的 JPEG/HEIC/MOV/MP4 自动存进系统相册；NEF 留在 App 的「文件 → 尼康传图 → NikonTransfer」里（可经"文件"App 导出）。
 
-## 已知限制（v0.1）
+## USB 连接（v0.2，待真机验证）
 
-- 只做了 Wi-Fi；USB（ImageCaptureCore）是下一版。
+1. Z30：`设置菜单 → USB → 选 MTP/PTP`（选 `iPhone` 会关掉相机 Wi-Fi，别选）。
+2. 用能传数据的 USB-C 线把 Z30 直接连到 iPhone 16。
+3. App 连接页点「USB 连接相机」，iOS 弹「允许访问有线配件」时点允许。
+4. 之后列表、勾选、下载和 Wi-Fi 一样。
+
+## 已知限制（v0.2）
+
+- USB 路径基于 ImageCaptureCore 公开 API（requestDownload 需要 iOS 18+），尚未在真机 Z30 上验证。
 - 相机列表是整张卡顺序枚举 + 顺序预取缩略图，卡里文件很多时连接后要等一会儿。
 - 不接管热点（需手动在系统设置里连相机 Wi-Fi），所以 iOS 弹"无互联网"提示时选"保持 Wi-Fi"。
 - 一次只能传一个客户端；断开后相机关热点，需要重新进页面。
