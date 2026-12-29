@@ -7,3 +7,5 @@ ios/Resources/Info.plist
 xcuserdata/
 .DS_Store
 build/
+runpage.html
+*.html
