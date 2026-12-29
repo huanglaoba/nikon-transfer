@@ -1,0 +1,226 @@
+import Foundation
+import ImageCaptureCore
+import UIKit
+
+/// 通过 USB（ImageCaptureCore 公开 API）访问用 USB-C 线直连的尼康 Z30。
+///
+/// 职责：发现相机（ICDeviceBrowser）→ 开会话 → 列文件（mediaFiles + 增量 didAdd）→
+///       取缩略图（requestThumbnail）→ 下载原文件（iOS 18+ 的 requestDownload(options:completion:)）。
+/// 所有入口都在主线程调用；回调也回主线程。
+final class USBCameraController: NSObject {
+    var onStatus: ((String) -> Void)?
+    var onReady: ((String) -> Void)?
+    var onItems: (([CameraObject]) -> Void)?
+    var onThumbnail: ((UInt32, UIImage) -> Void)?
+    var onError: ((String) -> Void)?
+
+    private var browser: ICDeviceBrowser?
+    private var camera: ICCameraDevice?
+    private var files: [UInt32: ICCameraFile] = [:]
+    private var knownHandles: Set<UInt32> = []
+
+    // MARK: 生命周期
+
+    func start() {
+        stop()
+        let b = ICDeviceBrowser()
+        b.delegate = self
+        b.browsedDeviceTypeMask = ICDeviceTypeMask.camera
+        browser = b
+        b.start()
+        onStatus?("正在等待 USB 相机…（Z30 的 USB 需为 MTP/PTP，已用数据线连上 iPhone）")
+    }
+
+    func stop() {
+        if let cam = camera {
+            cam.delegate = nil
+            cam.requestCloseSession()
+            camera = nil
+        }
+        browser?.delegate = nil
+        browser?.stop()
+        browser = nil
+        files = [:]
+        knownHandles = []
+    }
+
+    private func attach(_ cam: ICCameraDevice) {
+        if camera === cam { return }
+        camera = cam
+        cam.delegate = self
+        onStatus?("发现相机：\(cam.name ?? "未知相机")，正在打开会话…")
+        cam.requestOpenSession()
+    }
+
+    // MARK: 文件列表
+
+    private func ingest(items: [ICCameraItem]) {
+        var fresh: [CameraObject] = []
+        for it in items {
+            guard let f = it as? ICCameraFile else { continue }
+            let handle = f.ptpObjectHandle
+            files[handle] = f
+            if knownHandles.contains(handle) { continue }
+            knownHandles.insert(handle)
+
+            let name = f.name ?? "未命名"
+            let ext = (name as NSString).pathExtension.lowercased()
+            var format: UInt16 = 0
+            switch ext {
+            case "jpg", "jpeg": format = 0x3801
+            case "nef": format = 0x3812
+            case "heic", "heif": format = 0x380D
+            case "mov": format = 0x300B
+            case "mp4": format = 0x380B
+            case "dng": format = 0x3811
+            default: format = 0
+            }
+            var created = ""
+            if let d = f.creationDate {
+                let df = DateFormatter()
+                df.locale = Locale(identifier: "en_US_POSIX")
+                df.dateFormat = "yyyyMMdd'T'HHmmss"
+                created = df.string(from: d)
+            }
+            fresh.append(CameraObject(handle: handle,
+                                      filename: name,
+                                      size: UInt32(clamping: f.fileSize),
+                                      format: format,
+                                      captureDate: created,
+                                      isFolder: false))
+        }
+        if !fresh.isEmpty {
+            onItems?(fresh)
+            for o in fresh {
+                if let f = files[o.handle], f.thumbnailIfAvailable == nil {
+                    f.requestThumbnail()
+                }
+            }
+        }
+    }
+
+    // MARK: 下载
+
+    /// 下载一个文件到 url（先写到 url 所在目录，文件名 url.lastPathComponent，再统一落到 url）。
+    /// progress 在下载进行中持续回调（0...1），completion(nil) 表示成功且文件已在 url。
+    func download(handle: UInt32, to url: URL, progress: @escaping (Double) -> Void, completion: @escaping (Error?) -> Void) {
+        guard let file = files[handle] else {
+            completion(NSError(domain: "NikonTransfer", code: 1,
+                               userInfo: [NSLocalizedDescriptionKey: "找不到这个文件（句柄 0x\(String(format: "%08X", handle))）"]))
+            return
+        }
+        let dir = url.deletingLastPathComponent()
+        let name = url.lastPathComponent
+        try? FileManager.default.removeItem(at: url)
+
+        let options: [ICDownloadOption: Any] = [
+            .downloadsDirectoryURL: dir,
+            .saveAsFilename: name,
+            .overwrite: true
+        ]
+        var timer: Timer?
+        let prog = file.requestDownload(options: options) { savedPath, error in
+            timer?.invalidate()
+            DispatchQueue.main.async {
+                if let error = error {
+                    completion(error)
+                    return
+                }
+                let fm = FileManager.default
+                var finalURL = url
+                if !fm.fileExists(atPath: url.path), let sp = savedPath, !sp.isEmpty {
+                    let cand = dir.appendingPathComponent((sp as NSString).lastPathComponent)
+                    if fm.fileExists(atPath: cand.path) { finalURL = cand }
+                }
+                if finalURL != url {
+                    try? fm.removeItem(at: url)
+                    try? fm.moveItem(at: finalURL, to: url)
+                }
+                if fm.fileExists(atPath: url.path) {
+                    progress(1.0)
+                    completion(nil)
+                } else {
+                    completion(NSError(domain: "NikonTransfer", code: 2,
+                                       userInfo: [NSLocalizedDescriptionKey: "下载完成但找不到保存的文件（savedPath=\(savedPath ?? "nil")）"]))
+                }
+            }
+        }
+        if let p = prog {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+                progress(p.fractionCompleted)
+            }
+        }
+    }
+}
+
+// MARK: - ICDeviceBrowserDelegate
+
+extension USBCameraController: ICDeviceBrowserDelegate {
+    func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
+        if let cam = device as? ICCameraDevice {
+            attach(cam)
+        }
+    }
+
+    func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
+        if let cam = device as? ICCameraDevice, cam === camera {
+            camera = nil
+            onStatus?("相机已从 USB 断开")
+        }
+    }
+}
+
+// MARK: - ICDeviceDelegate
+
+extension USBCameraController: ICDeviceDelegate {
+    func device(_ device: ICDevice, didOpenSessionWithError error: (any Error)?) {
+        if let error = error {
+            onError?("打开相机会话失败：\(error.localizedDescription)")
+            return
+        }
+        onStatus?("USB 会话已打开，等待相机就绪…")
+    }
+
+    func deviceDidBecomeReady(_ device: ICDevice) {
+        guard let cam = device as? ICCameraDevice else { return }
+        onReady?(cam.name ?? "USB 相机")
+        onStatus?("相机就绪，正在读取文件列表…")
+        if let media = cam.mediaFiles {
+            ingest(items: media)
+            onStatus?("已读取 \(knownHandles.count) 个文件")
+        }
+    }
+
+    func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) {
+        // 正常关闭，无需处理
+    }
+
+    func device(_ device: ICDevice, didEncounterError error: (any Error)?) {
+        if let error = error {
+            onStatus?("相机报告：\(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - ICCameraDeviceDelegate
+
+extension USBCameraController: ICCameraDeviceDelegate {
+    func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
+        ingest(items: items)
+    }
+
+    func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {
+        let removed = Set(items.compactMap { ($0 as? ICCameraFile)?.ptpObjectHandle })
+        knownHandles.subtract(removed)
+        for h in removed { files.removeValue(forKey: h) }
+    }
+
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: (any Error)?) {
+        guard let cg = thumbnail, let f = item as? ICCameraFile else { return }
+        onThumbnail?(f.ptpObjectHandle, UIImage(cgImage: cg))
+    }
+
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [String: Any]?, for item: ICCameraItem, error: (any Error)?) {
+        // 暂不需要完整 EXIF 元数据
+    }
+}

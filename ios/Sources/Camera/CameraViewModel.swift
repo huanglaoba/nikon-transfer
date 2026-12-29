@@ -3,7 +3,9 @@ import UIKit
 import Photos
 
 /// 界面状态 + 所有相机操作的调度。
-/// 相机是单客户端、单命令通道：所有 PTP 调用都排进同一个串行队列 `queue`，结果回主线程更新 @Published。
+/// Wi-Fi 侧：相机是单客户端、单命令通道，所有 PTP 调用都排进同一个串行队列 `queue`；
+/// USB 侧：ImageCaptureCore 的调用/回调都在主线程。
+/// 两条路填同一套 @Published（objects / thumbnails / selected），界面不区分来源。
 final class CameraViewModel: ObservableObject {
     enum Phase: Equatable {
         case idle
@@ -27,6 +29,8 @@ final class CameraViewModel: ObservableObject {
     private let camera = WiFiCamera()
     private let queue = DispatchQueue(label: "nikon.camera.io")
     private let workDir: URL
+    private var usbCamera: USBCameraController?
+    private var usbPending: [CameraObject] = []
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -34,7 +38,7 @@ final class CameraViewModel: ObservableObject {
         try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
     }
 
-    // MARK: 连接
+    // MARK: 连接（Wi-Fi）
 
     func connect() {
         if phase == .connecting { return }
@@ -69,19 +73,78 @@ final class CameraViewModel: ObservableObject {
         }
     }
 
+    // MARK: 连接（USB）
+
+    func connectUSB() {
+        if phase == .connecting { return }
+        phase = .connecting
+        statusLine = "USB：等待相机接入…"
+        log("USB：开始扫描（ImageCaptureCore）")
+
+        let usb = USBCameraController()
+        usb.onStatus = { [weak self] s in
+            guard let self = self else { return }
+            self.statusLine = s
+            self.log("USB：\(s)")
+        }
+        usb.onError = { [weak self] s in
+            guard let self = self else { return }
+            self.log("USB 错误：\(s)")
+            if self.phase == .connecting {
+                self.phase = .failed(s)
+                self.statusLine = ""
+            }
+        }
+        usb.onReady = { [weak self] name in
+            guard let self = self else { return }
+            self.device = CameraDeviceInfo(manufacturer: "Nikon", model: name, firmware: "USB", serial: "")
+            self.phase = .connected
+            self.statusLine = "USB 已连接：\(name)"
+        }
+        usb.onItems = { [weak self] items in
+            guard let self = self else { return }
+            let existing = Set(self.objects.map { $0.handle })
+            let fresh = items.filter { !existing.contains($0.handle) }
+            self.objects.append(contentsOf: fresh)
+            let media = self.objects.filter { $0.isMedia }.count
+            self.statusLine = "USB：已读取 \(media) 个文件"
+        }
+        usb.onThumbnail = { [weak self] handle, image in
+            self?.thumbnails[handle] = image
+        }
+        usbCamera = usb
+        usb.start()
+    }
+
     func disconnect() {
+        if let usb = usbCamera {
+            usb.stop()
+            usbCamera = nil
+            resetState()
+            log("已断开（USB）")
+            return
+        }
         queue.async { [weak self] in
             self?.camera.disconnect()
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.phase = .idle
-                self.objects = []
-                self.thumbnails = [:]
-                self.selected = []
-                self.statusLine = ""
-                self.log("已断开")
+                self.resetState()
+                self.log("已断开（Wi-Fi）")
             }
         }
+    }
+
+    private func resetState() {
+        phase = .idle
+        objects = []
+        thumbnails = [:]
+        selected = []
+        statusLine = ""
+        isDownloading = false
+        downloadProgress = 0
+        downloadDone = 0
+        downloadTotal = 0
+        usbPending = []
     }
 
     // MARK: 选择
@@ -108,12 +171,21 @@ final class CameraViewModel: ObservableObject {
     func downloadSelected() {
         let list = objects.filter { selected.contains($0.handle) && $0.isMedia }
         if list.isEmpty || isDownloading { return }
+
         isDownloading = true
         downloadDone = 0
         downloadTotal = list.count
         downloadProgress = 0
         selected.removeAll()
-        log("开始下载 \(list.count) 个文件")
+
+        if usbCamera != nil {
+            usbPending = list
+            log("开始（USB）下载 \(list.count) 个文件")
+            nextUSBDownload()
+            return
+        }
+
+        log("开始（Wi-Fi）下载 \(list.count) 个文件")
         queue.async { [weak self] in
             guard let self = self else { return }
             for obj in list {
@@ -142,6 +214,43 @@ final class CameraViewModel: ObservableObject {
                 self.log("队列结束（完成 \(self.downloadDone)/\(self.downloadTotal)）")
             }
         }
+    }
+
+    // MARK: 下载（USB，主线程逐个串行）
+
+    private func nextUSBDownload() {
+        if usbPending.isEmpty {
+            isDownloading = false
+            downloadProgress = 1
+            log("队列结束（完成 \(downloadDone)/\(downloadTotal)）")
+            return
+        }
+        guard let usb = usbCamera else {
+            isDownloading = false
+            return
+        }
+        let obj = usbPending.removeFirst()
+        let url = workDir.appendingPathComponent(obj.filename)
+        downloadProgress = 0
+        usb.download(handle: obj.handle, to: url, progress: { [weak self] p in
+            self?.downloadProgress = p
+        }, completion: { [weak self] error in
+            guard let self = self else { return }
+            if let error = error {
+                self.log("失败 \(obj.filename)：\(error.localizedDescription)")
+                self.downloadDone += 1
+                self.nextUSBDownload()
+                return
+            }
+            self.queue.async {
+                let saved = self.saveToPhotos(url: url, ext: obj.fileExtension)
+                DispatchQueue.main.async {
+                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(saved ? " → 已存相册" : " → 存在 App 文件里")")
+                    self.downloadDone += 1
+                    self.nextUSBDownload()
+                }
+            }
+        })
     }
 
     /// 把已下载的文件存进系统相册。JPEG/HEIC/MOV/MP4 才存（NEF 暂留在 App 的"文件"里）。

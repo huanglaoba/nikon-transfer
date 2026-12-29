@@ -46,7 +46,7 @@ struct ConnectView: View {
                         Text(msg)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        Text("排查清单：\n· 相机是否还停在「建立 Wi-Fi 连接」页面？（客户端一断开相机就会退出该页并关热点，需要重新进入）\n· 手机是否真的连上了相机热点，而不是别的 Wi-Fi？\n· SnapBridge 是否还在后台占着？相机一次只接受一个客户端。\n· 第一次连接若弹出「本地网络」权限，请点「允许」后重试。")
+                        Text("排查清单：\n· Wi-Fi：相机是否还停在「建立 Wi-Fi 连接」页面？（客户端一断开相机就会退出该页并关热点，需重新进入）手机是否真的连的是相机热点？SnapBridge 是否还占着会话？\n· USB：Z30 的 USB 是否设为 MTP/PTP？是否用了能传数据的 C 口线？手机解锁并点了「允许访问有线配件」吗？\n· 第一次连接若弹出「本地网络」/外接设备权限，请点「允许」后重试。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -78,9 +78,30 @@ struct ConnectView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("USB 连接（ImageCaptureCore）在下一版加入；这一版先把 Wi-Fi 浏览 + 勾选 + 下载跑通。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Text("或者用 USB 线直连（更快）")
+                    .font(.title3).bold()
+                    .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    StepRow(n: 1, text: "Z30：设置菜单 → USB → 选 MTP/PTP（别选 iPhone，那个会关掉相机的 Wi-Fi）。")
+                    StepRow(n: 2, text: "用支持数据传输的 USB-C 线把 Z30 直接连到 iPhone 16。")
+                    StepRow(n: 3, text: "回到这里点下面的按钮；手机提示「允许访问有线配件」时点允许。")
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+
+                Button {
+                    vm.connectUSB()
+                } label: {
+                    Text(vm.phase == .connecting ? "正在等待…" : "USB 连接相机")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.white)
+                }
+                .disabled(vm.phase == .connecting)
             }
             .padding(20)
         }
