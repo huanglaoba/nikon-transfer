@@ -2,7 +2,7 @@
 
 把尼康 Z30 机内的照片、RAW、视频，经 **Wi-Fi（PTP/IP）** 或 **USB（ImageCaptureCore）** 传到 iPhone 的 App：连上相机 → 看缩略图列表 → 勾选 → 下载 → 存相册。
 
-当前版本 **v0.3**：Wi-Fi + USB 双通道；3 列大缩略图网格、点开大图预览（双指缩放）、按 JPG / RAW / 视频 分类筛选；下载后 JPEG/HEIC/RAW(NEF)/MOV 都存相册。需要 iOS 18+。
+当前版本 **v0.4**：Wi-Fi + USB 双通道；3 列大缩略图网格、点开大图预览（双指缩放）、按 JPG / RAW / 视频 分类筛选；下载后 JPEG/HEIC/RAW(NEF)/MOV 都存相册。需要 iOS 18+。
 
 ## 目录
 
@@ -25,6 +25,11 @@ ios/
 - 对象信息（GetObjectInfo）：**省略了开头的 ObjectHandle 字段** → 首 4 字节不等于请求句柄时自动补回。
 - 取图：`GetThumb` 给 160×120 内嵌 JPEG（约 8KB）；`GetPartialObject(handle, offset, n)` 按 1MiB 分块，实测约 1.1 MB/s。
 - 相机行为：客户端一断开，Z30 就退出"建立 Wi-Fi 连接"页面并关热点，下次要重新进该页面。
+
+## 界面截图（CI 自动生成）
+
+每次 push 后 `ui-screenshots` 工作流会在 macOS 模拟器里用演示数据启动 App（环境变量 `DEMO_STEP=connect|library|library2|raw|preview`），
+把 5 张真实界面截图提交到仓库的 `screenshots/` 目录。正常启动 App 时 `DEMO_STEP` 不存在，演示数据不会生效。
 
 ## 构建（无 Mac，用 GitHub Actions）
 

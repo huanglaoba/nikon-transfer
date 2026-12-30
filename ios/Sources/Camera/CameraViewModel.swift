@@ -25,6 +25,10 @@ final class CameraViewModel: ObservableObject {
     @Published var downloadProgress: Double = 0
     @Published var downloadDone = 0
     @Published var downloadTotal = 0
+    @Published var downloadingHandle: UInt32?
+    @Published var downloadedHandles: Set<UInt32> = []
+    @Published var currentDownloadName = ""
+    @Published var toast: String?
     @Published var logLines: [String] = []
 
     private let camera = WiFiCamera()
@@ -146,6 +150,10 @@ final class CameraViewModel: ObservableObject {
         downloadProgress = 0
         downloadDone = 0
         downloadTotal = 0
+        downloadingHandle = nil
+        downloadedHandles = []
+        currentDownloadName = ""
+        toast = nil
         usbPending = []
     }
 
@@ -206,6 +214,10 @@ final class CameraViewModel: ObservableObject {
             for obj in list {
                 let url = self.workDir.appendingPathComponent(obj.filename)
                 do {
+                    DispatchQueue.main.async {
+                        self.downloadingHandle = obj.handle
+                        self.currentDownloadName = obj.filename
+                    }
                     var lastTick = Date.distantPast
                     try self.camera.download(obj, to: url) { done, total in
                         let p = total > 0 ? Double(done) / Double(total) : 1
@@ -217,17 +229,42 @@ final class CameraViewModel: ObservableObject {
                     }
                     let res = self.saveToPhotos(url: url, ext: obj.fileExtension)
                     self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
-                    DispatchQueue.main.async { self.downloadDone += 1 }
+                    DispatchQueue.main.async {
+                        self.downloadDone += 1
+                        self.finishItem(obj, saved: res.saved, reason: res.reason)
+                    }
                 } catch {
                     self.log("失败 \(obj.filename)：\(error.localizedDescription)")
-                    DispatchQueue.main.async { self.downloadDone += 1 }
+                    DispatchQueue.main.async {
+                        self.downloadDone += 1
+                        self.finishItem(obj, saved: false, reason: error.localizedDescription)
+                    }
                 }
             }
             DispatchQueue.main.async {
                 self.isDownloading = false
+                self.downloadingHandle = nil
                 self.downloadProgress = 1
                 self.log("队列结束（完成 \(self.downloadDone)/\(self.downloadTotal)）")
             }
+        }
+    }
+
+    /// 主线程调用：单个文件结束后的 UI 状态 + toast。
+    private func finishItem(_ obj: CameraObject, saved: Bool, reason: String) {
+        downloadingHandle = nil
+        if saved {
+            downloadedHandles.insert(obj.handle)
+            showToast("已存相册 · \(obj.filename)")
+        } else {
+            showToast("\(obj.filename) 未存相册：\(reason)")
+        }
+    }
+
+    private func showToast(_ text: String) {
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+            if self?.toast == text { self?.toast = nil }
         }
     }
 
@@ -254,6 +291,7 @@ final class CameraViewModel: ObservableObject {
     private func nextUSBDownload() {
         if usbPending.isEmpty {
             isDownloading = false
+            downloadingHandle = nil
             downloadProgress = 1
             log("队列结束（完成 \(downloadDone)/\(downloadTotal)）")
             return
@@ -265,6 +303,8 @@ final class CameraViewModel: ObservableObject {
         let obj = usbPending.removeFirst()
         let url = workDir.appendingPathComponent(obj.filename)
         downloadProgress = 0
+        downloadingHandle = obj.handle
+        currentDownloadName = obj.filename
         usb.download(handle: obj.handle, to: url, progress: { [weak self] p in
             self?.downloadProgress = p
         }, completion: { [weak self] error in
@@ -272,6 +312,7 @@ final class CameraViewModel: ObservableObject {
             if let error = error {
                 self.log("失败 \(obj.filename)：\(error.localizedDescription)")
                 self.downloadDone += 1
+                self.finishItem(obj, saved: false, reason: error.localizedDescription)
                 self.nextUSBDownload()
                 return
             }
@@ -280,6 +321,7 @@ final class CameraViewModel: ObservableObject {
                 DispatchQueue.main.async {
                     self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
                     self.downloadDone += 1
+                    self.finishItem(obj, saved: res.saved, reason: res.reason)
                     self.nextUSBDownload()
                 }
             }
@@ -322,6 +364,42 @@ final class CameraViewModel: ObservableObject {
         }
         _ = sem.wait(timeout: .now() + 90)
         return (saved, reason)
+    }
+
+    // MARK: 演示模式（仅 DEMO_STEP 环境变量存在时由界面调用，正常使用不走这里）
+
+    func setupDemo(step: String) {
+        guard step != "connect" else { return }
+        let demo = DemoSupport.makeObjects()
+        objects = demo.map { $0.0 }
+        thumbnails = [:]
+        previewImages = [:]
+        for (o, img) in demo {
+            thumbnails[o.handle] = img
+            previewImages[o.handle] = img
+        }
+        device = CameraDeviceInfo(manufacturer: "Nikon", model: "Z 30", firmware: "V1.20", serial: "")
+        selected = []
+        switch step {
+        case "library":
+            selected = [demo[1].0.handle, demo[2].0.handle]
+        case "library2":
+            isDownloading = true
+            downloadingHandle = demo[3].0.handle
+            downloadProgress = 0.42
+            downloadDone = 1
+            downloadTotal = 3
+            currentDownloadName = demo[3].0.filename
+            downloadedHandles = [demo[0].0.handle]
+            selected = [demo[4].0.handle]
+        case "toast":
+            downloadedHandles = [demo[0].0.handle, demo[1].0.handle]
+            toast = "已存相册 · DSC_1553.JPG"
+        default:
+            break
+        }
+        statusLine = "已连接：Z 30（固件 V1.20）· \(objects.count) 个文件"
+        phase = .connected
     }
 
     // MARK: 日志

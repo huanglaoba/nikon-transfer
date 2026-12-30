@@ -1,0 +1,73 @@
+name: ui-screenshots
+
+# 在 macOS 云端模拟器里跑真实 App（DEMO_STEP 演示数据），截 5 张界面图并提交回仓库，
+# 方便改完 UI 先看截图再决定要不要装到手机。
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ui-screenshots.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build for simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project NikonTransfer.xcodeproj \
+            -scheme NikonTransfer \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/sim-build.log" | tail -n 15
+
+      - name: Boot simulator and capture screenshots
+        run: |
+          set -e
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/NikonTransfer.app"
+          UDID=$(xcrun simctl list devices available | grep -E "^\s+iPhone" | head -1 | grep -oE "[0-9A-F-]{36}" | head -1)
+          echo "simulator udid: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p screenshots
+          for STEP in connect library library2 raw preview; do
+            xcrun simctl terminate "$UDID" com.nikonprobe.transfer 2>/dev/null || true
+            SIMCTL_CHILD_DEMO_STEP="$STEP" xcrun simctl launch "$UDID" com.nikonprobe.transfer
+            sleep 4
+            xcrun simctl io "$UDID" screenshot "screenshots/${STEP}.png"
+          done
+          ls -l screenshots
+
+      - name: Commit screenshots
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add screenshots
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "chore: update UI screenshots [skip ci]"
+            git push
+          fi
