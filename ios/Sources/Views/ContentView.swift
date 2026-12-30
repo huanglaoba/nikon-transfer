@@ -148,7 +148,7 @@ struct ConnectView: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
             .glassCard(accent: amber, active: connectingVia == "usb")
         }
         .buttonStyle(.plain)
@@ -177,18 +177,14 @@ struct ConnectView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(sky.opacity(0.16)))
-                    Text("相机发热点，手机连它")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .padding(.bottom, 12)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    stepRow(1, "相机开「网络 → 连接至智能设备 → Wi-Fi 连接 → 建立 Wi-Fi 连接」", tint: sky)
-                    stepRow(2, "手机设置里连上相机热点 NIKON_Z30_xxxx", tint: sky)
-                    stepRow(3, "回到这里点这张卡片（浏览时留在 App 内）", tint: sky)
+                    stepRow(1, "相机开「Wi-Fi 连接 → 建立 Wi-Fi 连接」", tint: sky)
+                    stepRow(2, "手机连上相机热点 NIKON_Z30_xxxx", tint: sky)
+                    stepRow(3, "点这张卡片连接，浏览时留在 App 内", tint: sky)
                 }
 
                 if connectingVia == "wifi" {
@@ -200,7 +196,7 @@ struct ConnectView: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
             .glassCard(accent: sky, active: connectingVia == "wifi")
         }
         .buttonStyle(.plain)
