@@ -66,27 +66,33 @@ final class WiFiCamera {
         return r.data
     }
 
-    /// 分块下载到 url（1 MiB 一块，边界处回调进度）。返回实际写入字节数。
+    /// 分块下载到 url。默认 4 MiB 一块（减少"发命令→等回包"的往返次数）；
+    /// 相机若不接受这么大的块（返回错误），自动减半重试同一偏移，最少 1 MiB。
     @discardableResult
     func download(_ obj: CameraObject, to url: URL, progress: (Int, Int) -> Void) throws -> Int {
-        let chunk: UInt32 = 1024 * 1024
         let fm = FileManager.default
         try? fm.removeItem(at: url)
         fm.createFile(atPath: url.path, contents: nil)
         let fh = try FileHandle(forWritingTo: url)
         defer { try? fh.close() }
 
+        let minChunk: UInt32 = 1024 * 1024
+        var chunk: UInt32 = 4 * 1024 * 1024
         let total = obj.size
         var offset: UInt32 = 0
         while offset < total {
             let n = min(chunk, total - offset)
-            let r = try client.transact(opcode: PTPOp.getPartialObject,
-                                        params: [obj.handle, offset, n],
-                                        dataIn: true, timeout: 20)
-            if r.data.isEmpty { break }
-            try fh.write(contentsOf: r.data)
-            offset += UInt32(r.data.count)
-            progress(Int(offset), Int(total))
+            do {
+                let r = try client.transact(opcode: PTPOp.getPartialObject,
+                                            params: [obj.handle, offset, n],
+                                            dataIn: true, timeout: 30)
+                if r.data.isEmpty { break }
+                try fh.write(contentsOf: r.data)
+                offset += UInt32(r.data.count)
+                progress(Int(offset), Int(total))
+            } catch PTPError.camera(_, _) where chunk > minChunk {
+                chunk = max(minChunk, chunk / 2)
+            }
         }
         return Int(offset)
     }

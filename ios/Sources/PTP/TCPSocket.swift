@@ -82,6 +82,8 @@ final class TCPSocket {
 
         var one: Int32 = 1
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        var rcvBuf: Int32 = 4 * 1024 * 1024
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
         fd = s
     }
 

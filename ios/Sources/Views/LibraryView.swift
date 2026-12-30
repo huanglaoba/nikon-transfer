@@ -607,26 +607,30 @@ struct PreviewView: View {
             }
             .frame(maxWidth: .infinity)
 
-            Color.clear.frame(width: 36, height: 36)
+            Button {
+                vm.toggleSelection(current.handle)
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(isSelected ? Color(red: 1.0, green: 0.84, blue: 0.0) : Color.white)
+                    Circle()
+                        .stroke(Color.black.opacity(isSelected ? 0 : 0.25), lineWidth: 1.3)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .heavy))
+                            .foregroundStyle(ink)
+                    }
+                }
+                .frame(width: 30, height: 30)
+                .shadow(color: Color.black.opacity(0.10), radius: 6, y: 2)
+            }
+            .buttonStyle(.plain)
+            .animation(.snappy(duration: 0.2), value: isSelected)
         }
     }
 
     private var bottomActions: some View {
-        HStack(spacing: 10) {
-            Button {
-                vm.toggleSelection(current.handle)
-            } label: {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: 48, height: 48)
-                    .background(Color.white, in: Circle())
-                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
+        Group {
             if vm.isDownloaded(current) {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
@@ -634,7 +638,7 @@ struct PreviewView: View {
                 }
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(greenInk)
-                .padding(.horizontal, 26)
+                .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
                 .background(Color(red: 0.90, green: 0.97, blue: 0.92), in: Capsule())
             } else {
@@ -648,7 +652,7 @@ struct PreviewView: View {
                             .font(.system(size: 15, weight: .bold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 26)
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(ink, in: Capsule())
                 }
