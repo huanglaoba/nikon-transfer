@@ -21,12 +21,14 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: 尼康传图
-        CFBundleShortVersionString: "0.5.1"
+        CFBundleShortVersionString: "0.5.2"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIFileSharingEnabled: true
+        UIBackgroundModes:
+          - audio
         LSSupportsOpeningDocumentsInPlace: true
         NSLocalNetworkUsageDescription: 需要访问本地网络，用来连接尼康 Z30 的 Wi-Fi 热点并传输照片。
         NSPhotoLibraryAddUsageDescription: 需要把下载好的照片和视频保存到系统相册。
@@ -38,7 +40,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.nikonprobe.transfer
         PRODUCT_NAME: NikonTransfer
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "0.5.1"
+        MARKETING_VERSION: "0.5.2"
         CURRENT_PROJECT_VERSION: "1"
 
 schemes:

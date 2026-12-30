@@ -37,6 +37,7 @@ final class CameraViewModel: ObservableObject {
     private let workDir: URL
     private var usbCamera: USBCameraController?
     private var usbPending: [CameraObject] = []
+    private var usbItemStart = Date()
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -235,6 +236,7 @@ final class CameraViewModel: ObservableObject {
         downloadDone = 0
         downloadTotal = todo.count
         downloadProgress = 0
+        BackgroundKeeper.shared.begin()   // 切后台/锁屏也能继续传
 
         if usbCamera != nil {
             usbPending = todo
@@ -253,6 +255,7 @@ final class CameraViewModel: ObservableObject {
                         self.downloadingHandle = obj.handle
                         self.currentDownloadName = obj.filename
                     }
+                    let startedAt = Date()
                     var lastTick = Date.distantPast
                     try self.camera.download(obj, to: url) { done, total in
                         let p = total > 0 ? Double(done) / Double(total) : 1
@@ -263,7 +266,7 @@ final class CameraViewModel: ObservableObject {
                         }
                     }
                     let res = self.saveToPhotos(url: url, ext: obj.fileExtension)
-                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
+                    self.log("完成 \(obj.filename)（\(self.speedText(obj, since: startedAt))）\(self.savedText(res))")
                     DispatchQueue.main.async {
                         self.downloadDone += 1
                         self.finishItem(obj, saved: res.saved, reason: res.reason)
@@ -280,6 +283,7 @@ final class CameraViewModel: ObservableObject {
                 self.isDownloading = false
                 self.downloadingHandle = nil
                 self.downloadProgress = 1
+                BackgroundKeeper.shared.end()
                 self.log("队列结束（完成 \(self.downloadDone)/\(self.downloadTotal)）")
             }
         }
@@ -303,6 +307,13 @@ final class CameraViewModel: ObservableObject {
         }
     }
 
+    /// "大小，耗时 x.xs，y.yy MB/s"
+    private func speedText(_ obj: CameraObject, since start: Date) -> String {
+        let dt = max(0.05, Date().timeIntervalSince(start))
+        let mb = Double(obj.size) / 1_048_576.0
+        return String(format: "%@，%.1fs，%.2f MB/s", obj.sizeText, dt, mb / dt)
+    }
+
     private func savedText(_ res: (saved: Bool, reason: String)) -> String {
         if res.saved { return " → 已存相册" }
         return " → 未存相册（\(res.reason)），文件留在 App 的「文件」里"
@@ -313,7 +324,14 @@ final class CameraViewModel: ObservableObject {
     /// 点开大图时调用：WiFi 下按需向相机要 0x90C4 大缩略图（约 1600x1200）；
     /// USB 下直接用 ImageCaptureCore 给的缩略图。结果放进 previewImages。
     func loadPreview(for obj: CameraObject) {
-        if previewImages[obj.handle] != nil || usbCamera != nil { return }
+        if previewImages[obj.handle] != nil { return }
+        if let usb = usbCamera {
+            // USB：有系统大缩略图就用；否则读一张原图解码（快，清晰）
+            usb.loadPreviewImage(handle: obj.handle) { [weak self] img in
+                if let img = img { self?.previewImages[obj.handle] = img }
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self = self, let data = try? self.camera.largeThumb(for: obj.handle),
                   let img = UIImage(data: data) else { return }
@@ -328,13 +346,16 @@ final class CameraViewModel: ObservableObject {
             isDownloading = false
             downloadingHandle = nil
             downloadProgress = 1
+            BackgroundKeeper.shared.end()
             log("队列结束（完成 \(downloadDone)/\(downloadTotal)）")
             return
         }
         guard let usb = usbCamera else {
             isDownloading = false
+            BackgroundKeeper.shared.end()
             return
         }
+        usbItemStart = Date()
         let obj = usbPending.removeFirst()
         let url = workDir.appendingPathComponent(obj.filename)
         downloadProgress = 0
@@ -354,7 +375,7 @@ final class CameraViewModel: ObservableObject {
             self.queue.async {
                 let res = self.saveToPhotos(url: url, ext: obj.fileExtension)
                 DispatchQueue.main.async {
-                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
+                    self.log("完成 \(obj.filename)（\(self.speedText(obj, since: self.usbItemStart))）\(self.savedText(res))")
                     self.downloadDone += 1
                     self.finishItem(obj, saved: res.saved, reason: res.reason)
                     self.nextUSBDownload()

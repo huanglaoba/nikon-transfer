@@ -66,7 +66,7 @@ final class WiFiCamera {
         return r.data
     }
 
-    /// 分块下载到 url。默认 4 MiB 一块（减少"发命令→等回包"的往返次数）；
+    /// 分块下载到 url。默认 8 MiB 一块（减少"发命令→等回包"的往返次数）；
     /// 相机若不接受这么大的块（返回错误），自动减半重试同一偏移，最少 1 MiB。
     @discardableResult
     func download(_ obj: CameraObject, to url: URL, progress: (Int, Int) -> Void) throws -> Int {
@@ -77,7 +77,7 @@ final class WiFiCamera {
         defer { try? fh.close() }
 
         let minChunk: UInt32 = 1024 * 1024
-        var chunk: UInt32 = 4 * 1024 * 1024
+        var chunk: UInt32 = 8 * 1024 * 1024
         let total = obj.size
         var offset: UInt32 = 0
         while offset < total {

@@ -470,18 +470,19 @@ struct GridCell: View {
             Button(action: onToggle) {
                 ZStack {
                     Circle()
-                        .fill(selected ? Color(red: 1.0, green: 0.84, blue: 0.0) : Color.white.opacity(0.92))
+                        .fill(selected ? Color(red: 1.0, green: 0.84, blue: 0.0) : Color.white.opacity(0.94))
                     Circle()
-                        .stroke(Color.black.opacity(selected ? 0 : 0.45), lineWidth: 1.4)
+                        .stroke(Color.black.opacity(selected ? 0 : 0.5), lineWidth: 1.6)
                     if selected {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .heavy))
+                            .font(.system(size: 13, weight: .heavy))
                             .foregroundStyle(ink)
                     }
                 }
-                .frame(width: 22, height: 22)
-                .shadow(color: Color.black.opacity(0.18), radius: 2)
-                .padding(6)
+                .frame(width: 28, height: 28)
+                .shadow(color: Color.black.opacity(0.2), radius: 2)
+                .padding(9)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -556,8 +557,8 @@ struct PreviewView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
 
-                if !largeLoaded && !vm.isUSBMode {
-                    Text("当前是小缩略图，正在向相机加载大图（约 1600×1200）…")
+                if !largeLoaded {
+                    Text("当前是小缩略图，正在加载高清预览…")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 4)
@@ -621,8 +622,10 @@ struct PreviewView: View {
                             .foregroundStyle(ink)
                     }
                 }
-                .frame(width: 30, height: 30)
+                .frame(width: 32, height: 32)
                 .shadow(color: Color.black.opacity(0.10), radius: 6, y: 2)
+                .padding(6)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .animation(.snappy(duration: 0.2), value: isSelected)

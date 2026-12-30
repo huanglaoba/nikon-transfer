@@ -137,7 +137,12 @@ final class USBCameraController: NSObject {
         if !fresh.isEmpty {
             onItems?(fresh)
             for o in fresh {
-                if let f = files[o.handle], f.thumbnailIfAvailable == nil {
+                guard let f = files[o.handle] else { continue }
+                if let lg = f.largeThumbnailIfAvailable {
+                    onThumbnail?(o.handle, UIImage(cgImage: lg))
+                } else if let sm = f.thumbnailIfAvailable {
+                    onThumbnail?(o.handle, UIImage(cgImage: sm))
+                } else {
                     f.requestThumbnail()
                 }
             }
@@ -195,6 +200,31 @@ final class USBCameraController: NSObject {
                 progress(p.fractionCompleted)
             }
         }
+    }
+}
+
+// MARK: - 高清预览
+
+extension USBCameraController {
+    /// 预览用高清图：优先用相机给的大缩略图；没有再直接把原图读到临时文件解码（USB 传输很快）。
+    /// 注意：NEF 等 RAW 若系统解码不了会回调 nil，界面继续显示小缩略图。
+    func loadPreviewImage(handle: UInt32, completion: @escaping (UIImage?) -> Void) {
+        guard let file = files[handle] else { completion(nil); return }
+        if let lg = file.largeThumbnailIfAvailable {
+            completion(UIImage(cgImage: lg))
+            return
+        }
+        let name = file.name ?? "preview"
+        let ext = (name as NSString).pathExtension.lowercased()
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("preview_\(handle).\(ext.isEmpty ? "jpg" : ext)")
+        download(handle: handle, to: tmp, progress: { _ in }, completion: { error in
+            if error == nil, let img = UIImage(contentsOfFile: tmp.path) {
+                completion(img)
+            } else {
+                completion(nil)
+            }
+        })
     }
 }
 
