@@ -15,8 +15,8 @@ struct ContentView: View {
             .navigationTitle("尼康传图")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
-        .tint(.yellow)
+        .preferredColorScheme(.light)
+        .tint(.black)
         .onAppear {
             if let step = DemoSupport.step {
                 vm.setupDemo(step: step)
@@ -25,34 +25,42 @@ struct ContentView: View {
     }
 }
 
-// MARK: - 连接页（深色 + 玻璃卡片，参考同类传输 App 的排版）
+// MARK: - 连接页（浅色 + 白色圆角卡片，两张卡片等高）
 
 struct ConnectView: View {
     @ObservedObject var vm: CameraViewModel
     @State private var connectingVia: String?
 
-    private let amber = Color(red: 1.0, green: 0.72, blue: 0.32)
-    private let sky = Color(red: 0.38, green: 0.76, blue: 0.98)
+    private let bg = Color(red: 0.957, green: 0.961, blue: 0.973)
+    private let amber = Color(red: 0.96, green: 0.62, blue: 0.10)
+    private let sky = Color(red: 0.20, green: 0.55, blue: 0.95)
+    private let ink = Color(red: 0.07, green: 0.08, blue: 0.10)
 
     var body: some View {
         ZStack {
-            Color(red: 0.055, green: 0.058, blue: 0.066).ignoresSafeArea()
+            bg.ignoresSafeArea()
 
             GeometryReader { geo in
                 ZStack {
-                    RadialGradient(colors: [amber.opacity(0.16), .clear],
-                                   center: .topLeading, startRadius: 8, endRadius: geo.size.width * 1.05)
-                    RadialGradient(colors: [sky.opacity(0.15), .clear],
-                                   center: .topTrailing, startRadius: 8, endRadius: geo.size.width * 1.05)
+                    Circle()
+                        .fill(amber.opacity(0.14))
+                        .frame(width: geo.size.width * 0.9)
+                        .blur(radius: 70)
+                        .offset(x: -geo.size.width * 0.35, y: -geo.size.height * 0.36)
+                    Circle()
+                        .fill(sky.opacity(0.13))
+                        .frame(width: geo.size.width * 0.9)
+                        .blur(radius: 70)
+                        .offset(x: geo.size.width * 0.38, y: -geo.size.height * 0.30)
                 }
             }
             .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 18) {
+                VStack(spacing: 22) {
                     header
                         .padding(.horizontal, 22)
-                        .padding(.top, 6)
+                        .padding(.top, 18)
 
                     HStack(alignment: .top, spacing: 12) {
                         usbCard
@@ -68,7 +76,7 @@ struct ConnectView: View {
                     if !vm.statusLine.isEmpty {
                         HStack(spacing: 8) {
                             if vm.phase == .connecting {
-                                ProgressView().tint(.white.opacity(0.6)).scaleEffect(0.8)
+                                ProgressView().scaleEffect(0.8)
                             }
                             Text(vm.statusLine)
                                 .font(.footnote)
@@ -79,7 +87,7 @@ struct ConnectView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    Spacer(minLength: 20)
+                    Spacer(minLength: 16)
 
                     footnotePill
                         .padding(.bottom, 10)
@@ -96,163 +104,146 @@ struct ConnectView: View {
     // MARK: 头部
 
     private var header: some View {
-        HStack(alignment: .center) {
-            Text("Z30")
-                .font(.system(size: 22, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 11)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.6))
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 2) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Text("Z30")
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Text("尼康传图")
-                    .font(.headline)
-                Text("Z 30 → iPhone · 本地直传")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(ink)
+                Spacer()
             }
+
+            Text("相机里的照片，一目了然")
+                .font(.system(size: 30, weight: .heavy))
+                .foregroundStyle(ink)
+
+            Text("选好连接方式，挑照片传到手机相册")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Capsule()
+                .fill(amber)
+                .frame(width: 36, height: 4)
+                .padding(.top, 2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: 两张卡片
+    // MARK: 两张等高卡片
 
     private var usbCard: some View {
         Button {
             startUSB()
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    iconTile(symbol: "cable.connector", color: amber)
-                    Text("USB")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer(minLength: 0)
-                }
-                .padding(.bottom, 14)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    stepRow(1, "相机 USB 设置选 MTP/PTP", tint: amber)
-                    stepRow(2, "相机电源开启", tint: amber)
-                    stepRow(3, "用 USB-C 数据线连接相机与手机", tint: amber)
-                }
-
-                if connectingVia == "usb" {
-                    HStack(spacing: 8) {
-                        ProgressView().tint(amber).scaleEffect(0.8)
-                        Text("正在连接…").font(.caption).foregroundStyle(amber)
-                    }
-                    .padding(.top, 14)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
-            .glassCard(accent: amber, active: connectingVia == "usb")
+            cardBody(title: "USB",
+                     symbol: "cable.connector",
+                     color: amber,
+                     steps: ["USB 设为 MTP/PTP", "数据线连手机", "点此卡片连接"],
+                     via: "usb")
         }
         .buttonStyle(.plain)
         .disabled(vm.phase == .connecting)
-        .opacity(vm.phase == .connecting && connectingVia != "usb" ? 0.55 : 1)
+        .opacity(vm.phase == .connecting && connectingVia != "usb" ? 0.5 : 1)
     }
 
     private var wifiCard: some View {
         Button {
             startWiFi()
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    iconTile(symbol: "wifi", color: sky)
-                    Text("Wi-Fi")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                    Spacer(minLength: 0)
-                }
-                .padding(.bottom, 10)
-
-                HStack(spacing: 6) {
-                    Text("AP 热点")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(sky)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(sky.opacity(0.16)))
-                    Spacer(minLength: 0)
-                }
-                .padding(.bottom, 12)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    stepRow(1, "相机开「Wi-Fi 连接 → 建立 Wi-Fi 连接」", tint: sky)
-                    stepRow(2, "手机连上相机热点 NIKON_Z30_xxxx", tint: sky)
-                    stepRow(3, "点这张卡片连接，浏览时留在 App 内", tint: sky)
-                }
-
-                if connectingVia == "wifi" {
-                    HStack(spacing: 8) {
-                        ProgressView().tint(sky).scaleEffect(0.8)
-                        Text("正在连接…").font(.caption).foregroundStyle(sky)
-                    }
-                    .padding(.top, 14)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
-            .glassCard(accent: sky, active: connectingVia == "wifi")
+            cardBody(title: "Wi-Fi",
+                     symbol: "wifi",
+                     color: sky,
+                     steps: ["相机开 Wi-Fi 连接", "手机连相机热点", "点此卡片连接"],
+                     via: "wifi")
         }
         .buttonStyle(.plain)
         .disabled(vm.phase == .connecting)
-        .opacity(vm.phase == .connecting && connectingVia != "wifi" ? 0.55 : 1)
+        .opacity(vm.phase == .connecting && connectingVia != "wifi" ? 0.5 : 1)
+    }
+
+    private func cardBody(title: String, symbol: String, color: Color, steps: [String], via: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 40, height: 40)
+                    .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text(title)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(ink)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.bottom, 14)
+
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, text in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(idx + 1)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(color)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(color.opacity(0.15)))
+                        Text(text)
+                            .font(.system(size: 13))
+                            .foregroundStyle(ink.opacity(0.82))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            if connectingVia == via {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.75)
+                    Text("正在连接…")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(color)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 188, maxHeight: 188, alignment: .topLeading)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(color.opacity(connectingVia == via ? 0.7 : 0.0), lineWidth: 1.5)
+        )
+        .shadow(color: Color.black.opacity(0.06), radius: 16, x: 0, y: 8)
     }
 
     // MARK: 小组件
 
-    private func iconTile(symbol: String, color: Color) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: 44, height: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LinearGradient(colors: [color.opacity(0.34), color.opacity(0.10)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-            )
-    }
-
-    private func stepRow(_ n: Int, _ text: String, tint: Color) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("\(n)")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(tint.opacity(0.22)))
-            Text(text)
-                .font(.system(size: 14))
-                .foregroundStyle(Color.white.opacity(0.86))
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(.leading)
-        }
-    }
-
     private var footnotePill: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(sky)
-            Text("纯本地直传 · 照片不经过任何服务器")
+        HStack(spacing: 7) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.green)
+            Text("纯本地直传 · 照片不经过服务器")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+        .padding(.vertical, 9)
+        .background(Color.white, in: Capsule())
+        .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
     }
 
     private func errorCard(_ msg: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text("连接失败").font(.subheadline.weight(.semibold))
+                Text("连接失败").font(.subheadline.weight(.semibold)).foregroundStyle(ink)
             }
             Text(msg)
                 .font(.footnote)
@@ -263,8 +254,8 @@ struct ConnectView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.red.opacity(0.25), lineWidth: 0.6))
+        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.red.opacity(0.18), lineWidth: 0.8))
     }
 
     // MARK: 动作
@@ -279,32 +270,6 @@ struct ConnectView: View {
         if vm.phase == .connecting { return }
         connectingVia = "wifi"
         vm.connect()
-    }
-}
-
-// MARK: - 玻璃卡片样式
-
-extension View {
-    func glassCard(accent: Color, active: Bool = false) -> some View {
-        self
-            .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.02)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .allowsHitTesting(false)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(LinearGradient(colors: [accent.opacity(active ? 0.8 : 0.45), Color.white.opacity(0.07)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 1)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: accent.opacity(active ? 0.35 : 0.18), radius: 18, x: 0, y: 0)
     }
 }
 

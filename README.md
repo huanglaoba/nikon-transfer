@@ -2,7 +2,7 @@
 
 把尼康 Z30 机内的照片、RAW、视频，经 **Wi-Fi（PTP/IP）** 或 **USB（ImageCaptureCore）** 传到 iPhone 的 App：连上相机 → 看缩略图列表 → 勾选 → 下载 → 存相册。
 
-当前版本 **v0.4**：Wi-Fi + USB 双通道；3 列大缩略图网格、点开大图预览（双指缩放）、按 JPG / RAW / 视频 分类筛选；下载后 JPEG/HEIC/RAW(NEF)/MOV 都存相册。需要 iOS 18+。
+当前版本 **v0.5**：Wi-Fi + USB 双通道；3 列大缩略图网格、点开大图预览（双指缩放）、按 JPG / RAW / 视频 分类筛选；下载后 JPEG/HEIC/RAW(NEF)/MOV 都存相册。需要 iOS 18+。
 
 ## 目录
 

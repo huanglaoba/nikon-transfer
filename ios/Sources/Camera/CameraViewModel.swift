@@ -26,7 +26,8 @@ final class CameraViewModel: ObservableObject {
     @Published var downloadDone = 0
     @Published var downloadTotal = 0
     @Published var downloadingHandle: UInt32?
-    @Published var downloadedHandles: Set<UInt32> = []
+    /// 已下载到本机（相册或 App 文件）的文件签名集合，持久化到 UserDefaults，重启 App 仍然有效。
+    @Published var downloadedKeys: Set<String> = []
     @Published var currentDownloadName = ""
     @Published var toast: String?
     @Published var logLines: [String] = []
@@ -41,6 +42,25 @@ final class CameraViewModel: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workDir = docs.appendingPathComponent("NikonTransfer", isDirectory: true)
         try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        downloadedKeys = Set(UserDefaults.standard.stringArray(forKey: Self.downloadKeyStore) ?? [])
+    }
+
+    // MARK: 已下载记录
+
+    static let downloadKeyStore = "nikon.downloadedKeys.v1"
+
+    /// 用"文件名 + 字节大小"当签名：同名的不同文件不会被误判。
+    static func downloadKey(for obj: CameraObject) -> String {
+        "\(obj.filename)|\(obj.size)"
+    }
+
+    func isDownloaded(_ obj: CameraObject) -> Bool {
+        downloadedKeys.contains(Self.downloadKey(for: obj))
+    }
+
+    private func markDownloaded(_ obj: CameraObject) {
+        downloadedKeys.insert(Self.downloadKey(for: obj))
+        UserDefaults.standard.set(Array(downloadedKeys), forKey: Self.downloadKeyStore)
     }
 
     // MARK: 连接（Wi-Fi）
@@ -151,13 +171,16 @@ final class CameraViewModel: ObservableObject {
         downloadDone = 0
         downloadTotal = 0
         downloadingHandle = nil
-        downloadedHandles = []
         currentDownloadName = ""
         toast = nil
         usbPending = []
     }
 
     var isUSBMode: Bool { usbCamera != nil }
+
+    var connectionSubtitle: String {
+        isUSBMode ? "USB · ImageCaptureCore" : "192.168.1.1:15740 · PTP/IP"
+    }
 
     // MARK: 选择
 
@@ -195,23 +218,35 @@ final class CameraViewModel: ObservableObject {
     private func downloadObjects(_ list: [CameraObject], clearSelection: Bool) {
         if list.isEmpty || isDownloading { return }
 
+        // 已经下载过的（相册或 App 文件里已有）不再重复传
+        var skip = 0
+        var todo: [CameraObject] = []
+        for o in list {
+            if isDownloaded(o) { skip += 1 } else { todo.append(o) }
+        }
+        if clearSelection { selected.removeAll() }
+        if skip > 0 { log("跳过 \(skip) 个已下载的文件") }
+        guard !todo.isEmpty else {
+            showToast("所选照片都已下载过，无需重复传输")
+            return
+        }
+
         isDownloading = true
         downloadDone = 0
-        downloadTotal = list.count
+        downloadTotal = todo.count
         downloadProgress = 0
-        if clearSelection { selected.removeAll() }
 
         if usbCamera != nil {
-            usbPending = list
-            log("开始（USB）下载 \(list.count) 个文件")
+            usbPending = todo
+            log("开始（USB）下载 \(todo.count) 个文件")
             nextUSBDownload()
             return
         }
 
-        log("开始（Wi-Fi）下载 \(list.count) 个文件")
+        log("开始（Wi-Fi）下载 \(todo.count) 个文件")
         queue.async { [weak self] in
             guard let self = self else { return }
-            for obj in list {
+            for obj in todo {
                 let url = self.workDir.appendingPathComponent(obj.filename)
                 do {
                     DispatchQueue.main.async {
@@ -254,7 +289,7 @@ final class CameraViewModel: ObservableObject {
     private func finishItem(_ obj: CameraObject, saved: Bool, reason: String) {
         downloadingHandle = nil
         if saved {
-            downloadedHandles.insert(obj.handle)
+            markDownloaded(obj)
             showToast("已存相册 · \(obj.filename)")
         } else {
             showToast("\(obj.filename) 未存相册：\(reason)")
@@ -380,6 +415,8 @@ final class CameraViewModel: ObservableObject {
         }
         device = CameraDeviceInfo(manufacturer: "Nikon", model: "Z 30", firmware: "V1.20", serial: "")
         selected = []
+        // 演示"已下载"状态（正常使用中这些来自真实的下载记录）
+        downloadedKeys = [Self.downloadKey(for: demo[0].0), Self.downloadKey(for: demo[5].0)]
         switch step {
         case "library":
             selected = [demo[1].0.handle, demo[2].0.handle]
@@ -390,10 +427,12 @@ final class CameraViewModel: ObservableObject {
             downloadDone = 1
             downloadTotal = 3
             currentDownloadName = demo[3].0.filename
-            downloadedHandles = [demo[0].0.handle]
             selected = [demo[4].0.handle]
+        case "raw":
+            downloadedKeys = [Self.downloadKey(for: demo[2].0)]
+        case "preview":
+            downloadedKeys = [Self.downloadKey(for: demo[0].0), Self.downloadKey(for: demo[1].0)]
         case "toast":
-            downloadedHandles = [demo[0].0.handle, demo[1].0.handle]
             toast = "已存相册 · DSC_1553.JPG"
         default:
             break
