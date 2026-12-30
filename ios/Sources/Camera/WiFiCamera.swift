@@ -46,13 +46,23 @@ final class WiFiCamera {
         return objects
     }
 
-    /// 取缩略图（优先标准 GetThumb，失败再试尼康 0x90C4 大缩略图）。
+    /// 小缩略图（标准 GetThumb，约 160x120）：快，用于网格。
     func thumbnail(for handle: UInt32) throws -> Data {
         if let r = try? client.transact(opcode: PTPOp.getThumb, params: [handle], dataIn: true, timeout: 6),
            !r.data.isEmpty {
             return r.data
         }
         let r = try client.transact(opcode: PTPOp.nikonGetLargeThumb, params: [handle], dataIn: true, timeout: 8)
+        return r.data
+    }
+
+    /// 大缩略图（尼康厂商操作 0x90C4，约 1600x1200 内嵌 JPEG）：用于点开放大预览。
+    func largeThumb(for handle: UInt32) throws -> Data {
+        if let r = try? client.transact(opcode: PTPOp.nikonGetLargeThumb, params: [handle], dataIn: true, timeout: 10),
+           !r.data.isEmpty {
+            return r.data
+        }
+        let r = try client.transact(opcode: PTPOp.getThumb, params: [handle], dataIn: true, timeout: 6)
         return r.data
     }
 

@@ -34,16 +34,31 @@ struct CameraObject: Identifiable, Hashable {
         return "\(p(0, 4))-\(p(4, 6))-\(p(6, 8)) \(p(9, 11)):\(p(11, 13)):\(p(13, 15))"
     }
 
-    var kindLabel: String {
-        switch format {
-        case 0x3001: return "文件夹"
-        case 0x3801, 0x3808: return "JPEG"
-        case 0x3812: return "NEF"
-        case 0x380D: return "HEIF"
-        case 0x380B, 0x300B: return "视频"
+    enum Kind {
+        case jpg
+        case raw
+        case video
+        case other
+    }
+
+    var kind: Kind {
+        switch fileExtension {
+        case "jpg", "jpeg", "heic", "heif": return .jpg
+        case "nef", "dng", "cr2", "cr3", "arw", "raf", "orf", "rw2": return .raw
+        case "mov", "mp4", "m4v", "avi": return .video
         default:
-            let ext = fileExtension.uppercased()
-            return ext.isEmpty ? String(format: "0x%04X", format) : ext
+            if format == 0x3812 || format == 0x3811 { return .raw }
+            return .other
+        }
+    }
+
+    var kindLabel: String {
+        switch kind {
+        case .jpg: return "JPG"
+        case .raw: return "RAW"
+        case .video: return "视频"
+        case .other:
+            return fileExtension.isEmpty ? String(format: "0x%04X", format) : fileExtension.uppercased()
         }
     }
 

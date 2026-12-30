@@ -18,6 +18,7 @@ final class CameraViewModel: ObservableObject {
     @Published var device = CameraDeviceInfo()
     @Published var objects: [CameraObject] = []
     @Published var thumbnails: [UInt32: UIImage] = [:]
+    @Published var previewImages: [UInt32: UIImage] = [:]
     @Published var selected: Set<UInt32> = []
     @Published var statusLine = ""
     @Published var isDownloading = false
@@ -138,6 +139,7 @@ final class CameraViewModel: ObservableObject {
         phase = .idle
         objects = []
         thumbnails = [:]
+        previewImages = [:]
         selected = []
         statusLine = ""
         isDownloading = false
@@ -146,6 +148,8 @@ final class CameraViewModel: ObservableObject {
         downloadTotal = 0
         usbPending = []
     }
+
+    var isUSBMode: Bool { usbCamera != nil }
 
     // MARK: 选择
 
@@ -157,12 +161,14 @@ final class CameraViewModel: ObservableObject {
         }
     }
 
-    func toggleSelectAll() {
-        let all = Set(objects.filter { $0.isMedia }.map { $0.handle })
-        if !all.isEmpty && selected == all {
-            selected.removeAll()
+    /// 针对"当前分类里显示的这些文件"做全选 / 取消全选。
+    func toggleSelectAll(_ list: [CameraObject]) {
+        let all = Set(list.filter { $0.isMedia }.map { $0.handle })
+        if all.isEmpty { return }
+        if all.isSubset(of: selected) {
+            selected.subtract(all)
         } else {
-            selected = all
+            selected.formUnion(all)
         }
     }
 
@@ -170,13 +176,22 @@ final class CameraViewModel: ObservableObject {
 
     func downloadSelected() {
         let list = objects.filter { selected.contains($0.handle) && $0.isMedia }
+        downloadObjects(list, clearSelection: true)
+    }
+
+    /// 预览页的"下载这张"：只下这一张，不动已勾选的集合。
+    func downloadSingle(_ obj: CameraObject) {
+        downloadObjects([obj], clearSelection: false)
+    }
+
+    private func downloadObjects(_ list: [CameraObject], clearSelection: Bool) {
         if list.isEmpty || isDownloading { return }
 
         isDownloading = true
         downloadDone = 0
         downloadTotal = list.count
         downloadProgress = 0
-        selected.removeAll()
+        if clearSelection { selected.removeAll() }
 
         if usbCamera != nil {
             usbPending = list
@@ -200,8 +215,8 @@ final class CameraViewModel: ObservableObject {
                             DispatchQueue.main.async { self.downloadProgress = p }
                         }
                     }
-                    let saved = self.saveToPhotos(url: url, ext: obj.fileExtension)
-                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(saved ? " → 已存相册" : " → 存在 App 文件里")")
+                    let res = self.saveToPhotos(url: url, ext: obj.fileExtension)
+                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
                     DispatchQueue.main.async { self.downloadDone += 1 }
                 } catch {
                     self.log("失败 \(obj.filename)：\(error.localizedDescription)")
@@ -213,6 +228,24 @@ final class CameraViewModel: ObservableObject {
                 self.downloadProgress = 1
                 self.log("队列结束（完成 \(self.downloadDone)/\(self.downloadTotal)）")
             }
+        }
+    }
+
+    private func savedText(_ res: (saved: Bool, reason: String)) -> String {
+        if res.saved { return " → 已存相册" }
+        return " → 未存相册（\(res.reason)），文件留在 App 的「文件」里"
+    }
+
+    // MARK: 大图预览
+
+    /// 点开大图时调用：WiFi 下按需向相机要 0x90C4 大缩略图（约 1600x1200）；
+    /// USB 下直接用 ImageCaptureCore 给的缩略图。结果放进 previewImages。
+    func loadPreview(for obj: CameraObject) {
+        if previewImages[obj.handle] != nil || usbCamera != nil { return }
+        queue.async { [weak self] in
+            guard let self = self, let data = try? self.camera.largeThumb(for: obj.handle),
+                  let img = UIImage(data: data) else { return }
+            DispatchQueue.main.async { self.previewImages[obj.handle] = img }
         }
     }
 
@@ -243,9 +276,9 @@ final class CameraViewModel: ObservableObject {
                 return
             }
             self.queue.async {
-                let saved = self.saveToPhotos(url: url, ext: obj.fileExtension)
+                let res = self.saveToPhotos(url: url, ext: obj.fileExtension)
                 DispatchQueue.main.async {
-                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(saved ? " → 已存相册" : " → 存在 App 文件里")")
+                    self.log("完成 \(obj.filename)（\(obj.sizeText)）\(self.savedText(res))")
                     self.downloadDone += 1
                     self.nextUSBDownload()
                 }
@@ -253,33 +286,42 @@ final class CameraViewModel: ObservableObject {
         })
     }
 
-    /// 把已下载的文件存进系统相册。JPEG/HEIC/MOV/MP4 才存（NEF 暂留在 App 的"文件"里）。
-    private func saveToPhotos(url: URL, ext: String) -> Bool {
+    /// 把已下载的文件存进系统相册（JPEG / HEIC / RAW(NEF 等) / MOV / MP4）。
+    /// RAW 也按 .photo 资源存，iOS 的 RAW 引擎能直接显示 NEF。
+    private func saveToPhotos(url: URL, ext: String) -> (saved: Bool, reason: String) {
         let type: PHAssetResourceType?
         switch ext {
-        case "jpg", "jpeg", "heic", "heif": type = .photo
-        case "mov", "mp4", "m4v": type = .video
-        default: type = nil
+        case "jpg", "jpeg", "heic", "heif", "tif", "tiff", "dng",
+             "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2":
+            type = .photo
+        case "mov", "mp4", "m4v":
+            type = .video
+        default:
+            type = nil
         }
-        guard let resourceType = type else { return false }
-
+        guard let resourceType = type else {
+            return (false, "这种格式不存相册")
+        }
         let sem = DispatchSemaphore(value: 0)
-        var ok = false
+        var saved = false
+        var reason = ""
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
+                reason = "相册写入权限未开启"
                 sem.signal()
                 return
             }
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: resourceType, fileURL: url, options: nil)
-            }, completionHandler: { success, _ in
-                ok = success
+            }, completionHandler: { success, error in
+                saved = success
+                if let error = error { reason = error.localizedDescription }
                 sem.signal()
             })
         }
-        _ = sem.wait(timeout: .now() + 60)
-        return ok
+        _ = sem.wait(timeout: .now() + 90)
+        return (saved, reason)
     }
 
     // MARK: 日志

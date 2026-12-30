@@ -19,6 +19,19 @@ final class USBCameraController: NSObject {
     private var files: [UInt32: ICCameraFile] = [:]
     private var knownHandles: Set<UInt32> = []
     private var readyAnnounced = false
+    // Z30 走 ImageCaptureCore 时 ptpObjectHandle 会对多个文件返回同一个值（实测），不能拿它当 ID。
+    // 这里自己给每个 ICCameraItem 分配一个稳定句柄。
+    private var handleByItem: [ObjectIdentifier: UInt32] = [:]
+    private var nextHandle: UInt32 = 1
+
+    private func handle(for item: ICCameraItem) -> UInt32 {
+        let key = ObjectIdentifier(item)
+        if let h = handleByItem[key] { return h }
+        let h = nextHandle
+        nextHandle &+= 1
+        handleByItem[key] = h
+        return h
+    }
 
     // MARK: 生命周期
 
@@ -71,6 +84,8 @@ final class USBCameraController: NSObject {
         browser = nil
         files = [:]
         knownHandles = []
+        handleByItem = [:]
+        nextHandle = 1
         readyAnnounced = false
     }
 
@@ -88,7 +103,7 @@ final class USBCameraController: NSObject {
         var fresh: [CameraObject] = []
         for it in items {
             guard let f = it as? ICCameraFile else { continue }
-            let handle = f.ptpObjectHandle
+            let handle = handle(for: f)
             files[handle] = f
             if knownHandles.contains(handle) { continue }
             knownHandles.insert(handle)
@@ -220,7 +235,7 @@ extension USBCameraController: ICDeviceDelegate {
 
     func deviceDidBecomeReady(_ device: ICDevice) {
         if let cam = device as? ICCameraDevice {
-            cameraReady(cam)
+            cameraReady(cam, complete: false)
         }
     }
 
@@ -237,9 +252,14 @@ extension USBCameraController: ICCameraDeviceDelegate {
     }
 
     func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {
-        let removed = Set(items.compactMap { ($0 as? ICCameraFile)?.ptpObjectHandle })
-        knownHandles.subtract(removed)
-        for h in removed { files.removeValue(forKey: h) }
+        for it in items {
+            let key = ObjectIdentifier(it)
+            if let h = handleByItem[key] {
+                knownHandles.remove(h)
+                files.removeValue(forKey: h)
+                handleByItem.removeValue(forKey: key)
+            }
+        }
     }
 
     func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {
@@ -248,7 +268,7 @@ extension USBCameraController: ICCameraDeviceDelegate {
 
     func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: (any Error)?) {
         guard let cg = thumbnail, let f = item as? ICCameraFile else { return }
-        onThumbnail?(f.ptpObjectHandle, UIImage(cgImage: cg))
+        onThumbnail?(handle(for: f), UIImage(cgImage: cg))
     }
 
     func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: (any Error)?) {
@@ -263,7 +283,7 @@ extension USBCameraController: ICCameraDeviceDelegate {
     }
 
     func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
-        cameraReady(device)
+        cameraReady(device, complete: true)
     }
 
     func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
@@ -283,15 +303,17 @@ extension USBCameraController {
         }
     }
 
-    private func cameraReady(_ cam: ICCameraDevice) {
+    private func cameraReady(_ cam: ICCameraDevice, complete: Bool) {
         if !readyAnnounced {
             readyAnnounced = true
             onReady?(cam.name ?? "USB 相机")
         }
-        onStatus?("相机就绪，正在读取文件列表…")
-        if let media = cam.mediaFiles {
-            ingest(items: media)
-            onStatus?("已读取 \(knownHandles.count) 个文件")
+        let before = knownHandles.count
+        ingest(items: cam.mediaFiles ?? [])
+        if complete {
+            onStatus?("目录读取完成：\(knownHandles.count) 个文件（本次新增 \(knownHandles.count - before) 个，枚举 \(cam.contentCatalogPercentCompleted)%）")
+        } else {
+            onStatus?("相机就绪，先读到 \(knownHandles.count) 个文件，等待目录枚举完…")
         }
     }
 }
