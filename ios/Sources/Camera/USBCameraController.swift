@@ -18,6 +18,7 @@ final class USBCameraController: NSObject {
     private var camera: ICCameraDevice?
     private var files: [UInt32: ICCameraFile] = [:]
     private var knownHandles: Set<UInt32> = []
+    private var readyAnnounced = false
 
     // MARK: 生命周期
 
@@ -27,8 +28,36 @@ final class USBCameraController: NSObject {
         b.delegate = self
         b.browsedDeviceTypeMask = ICDeviceTypeMask.camera
         browser = b
-        b.start()
+
+        // iOS 18 起 ImageCaptureCore 要先有"相机内容访问"授权才会回调发现设备；
+        // 未决定时 requestContentsAuthorization 会弹系统授权框（已授权则直接回调可立即 start）。
+        let st = b.contentsAuthorizationStatus
+        if st == .authorized {
+            b.start()
+        } else if st == .notDetermined {
+            onStatus?("等待「访问外接相机内容」的系统授权…")
+            b.requestContentsAuthorization { [weak self] status in
+                DispatchQueue.main.async {
+                    if status == .authorized {
+                        b.start()
+                    } else {
+                        self?.onError?("没有拿到访问外接相机的授权（当前状态：\(USBCameraController.describe(status))）。请到 设置 → 隐私与安全性 里允许后重试。")
+                    }
+                }
+            }
+        } else {
+            onStatus?("相机内容访问权限状态：\(USBCameraController.describe(st))，仍尝试启动扫描…")
+            b.start()
+        }
         onStatus?("正在等待 USB 相机…（Z30 的 USB 需为 MTP/PTP，已用数据线连上 iPhone）")
+    }
+
+    private static func describe(_ s: ICAuthorizationStatus) -> String {
+        if s == .authorized { return "已授权" }
+        if s == .denied { return "已拒绝" }
+        if s == .restricted { return "受限" }
+        if s == .notDetermined { return "未决定" }
+        return "未知"
     }
 
     func stop() {
@@ -42,6 +71,7 @@ final class USBCameraController: NSObject {
         browser = nil
         files = [:]
         knownHandles = []
+        readyAnnounced = false
     }
 
     private func attach(_ cam: ICCameraDevice) {
@@ -163,14 +193,11 @@ extension USBCameraController: ICDeviceBrowserDelegate {
     }
 
     func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
-        if let cam = device as? ICCameraDevice, cam === camera {
-            camera = nil
-            onStatus?("相机已从 USB 断开")
-        }
+        dropCameraIfMatching(device)
     }
 }
 
-// MARK: - ICDeviceDelegate
+// MARK: - ICDeviceDelegate（iOS 18 SDK 里这些方法是必选的，全部要实现）
 
 extension USBCameraController: ICDeviceDelegate {
     func device(_ device: ICDevice, didOpenSessionWithError error: (any Error)?) {
@@ -181,16 +208,6 @@ extension USBCameraController: ICDeviceDelegate {
         onStatus?("USB 会话已打开，等待相机就绪…")
     }
 
-    func deviceDidBecomeReady(_ device: ICDevice) {
-        guard let cam = device as? ICCameraDevice else { return }
-        onReady?(cam.name ?? "USB 相机")
-        onStatus?("相机就绪，正在读取文件列表…")
-        if let media = cam.mediaFiles {
-            ingest(items: media)
-            onStatus?("已读取 \(knownHandles.count) 个文件")
-        }
-    }
-
     func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) {
         // 正常关闭，无需处理
     }
@@ -199,6 +216,16 @@ extension USBCameraController: ICDeviceDelegate {
         if let error = error {
             onStatus?("相机报告：\(error.localizedDescription)")
         }
+    }
+
+    func deviceDidBecomeReady(_ device: ICDevice) {
+        if let cam = device as? ICCameraDevice {
+            cameraReady(cam)
+        }
+    }
+
+    func didRemove(_ device: ICDevice) {
+        dropCameraIfMatching(device)
     }
 }
 
@@ -215,12 +242,56 @@ extension USBCameraController: ICCameraDeviceDelegate {
         for h in removed { files.removeValue(forKey: h) }
     }
 
+    func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {
+        // 重命名不换句柄，缩略图缓存仍有效
+    }
+
     func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: (any Error)?) {
         guard let cg = thumbnail, let f = item as? ICCameraFile else { return }
         onThumbnail?(f.ptpObjectHandle, UIImage(cgImage: cg))
     }
 
-    func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [String: Any]?, for item: ICCameraItem, error: (any Error)?) {
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: (any Error)?) {
         // 暂不需要完整 EXIF 元数据
+    }
+
+    func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {
+        // 暂无需要处理的 PTP 事件
+    }
+
+    func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {
+    }
+
+    func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
+        cameraReady(device)
+    }
+
+    func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
+    }
+
+    func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
+    }
+}
+
+// MARK: - 内部工具
+
+extension USBCameraController {
+    private func dropCameraIfMatching(_ device: ICDevice) {
+        if let cam = device as? ICCameraDevice, cam === camera {
+            camera = nil
+            onStatus?("相机已从 USB 断开")
+        }
+    }
+
+    private func cameraReady(_ cam: ICCameraDevice) {
+        if !readyAnnounced {
+            readyAnnounced = true
+            onReady?(cam.name ?? "USB 相机")
+        }
+        onStatus?("相机就绪，正在读取文件列表…")
+        if let media = cam.mediaFiles {
+            ingest(items: media)
+            onStatus?("已读取 \(knownHandles.count) 个文件")
+        }
     }
 }

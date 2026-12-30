@@ -9,3 +9,8 @@ xcuserdata/
 build/
 runpage.html
 *.html
+downloads/
+*.exe
+j.json
+jl.txt
+nikon-ipa.zip
